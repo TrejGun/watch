@@ -2,10 +2,23 @@
 
 A **Claude Code skill** that lets Claude "watch" a video or a call recording.
 
-Claude cannot take video as input. `watch` turns a video into what Claude can read:
-timestamped frames packed into contact sheets, plus a transcript made **locally** on your
-machine (faster-whisper, no OpenAI key, no per-minute fees). Claude then reads both and
-writes a structured breakdown.
+Claude cannot take video as input. `watch` turns a video into text first: the platform's own
+subtitles when it has them (read in seconds, the video is not downloaded), or a transcript made
+**locally** on your machine (faster-whisper, no OpenAI key, no per-minute fees). Pictures come
+second, and only where the text points: Claude finds the moment in the transcript and takes one
+frame at that second, downloading a couple of seconds of video around it. Evenly spaced frames
+(one a minute) mostly catch title cards and miss the moment that matters, so they are off by
+default (`--frames` turns them on).
+
+## Text first, then a frame at the right second
+
+```bash
+uv run --quiet --script skills/watch/scripts/watch.py "<url or file>"          # text: subtitles, or whisper
+uv run --quiet --script skills/watch/scripts/watch.py --shots <run dir> 28:26   # one frame at 28:26
+```
+
+On a 36-minute YouTube talk: the text in 5 s instead of 19 min (no video and no audio
+downloaded), and two frames at chosen seconds in 8.5 s.
 
 ## What you get
 
@@ -35,13 +48,13 @@ Requires [Claude Code](https://claude.com/claude-code) and a terminal.
 2. Install the skill, either way works:
 
    ```bash
-   npx skills add victor-shulga/watch -g
+   npx skills add TrejGun/watch -g
    ```
 
    or inside Claude Code:
 
    ```
-   /plugin marketplace add victor-shulga/watch
+   /plugin marketplace add TrejGun/watch
    /plugin install watch@watch
    ```
 
@@ -81,4 +94,5 @@ skills/watch/
 
 ## License
 
-MIT. By [Victor Shulga](https://victorshulga.com).
+MIT. By [Victor Shulga](https://victorshulga.com) ([original](https://github.com/victor-shulga/watch)).
+This fork reads text first and takes frames only at chosen seconds (`--shots`).

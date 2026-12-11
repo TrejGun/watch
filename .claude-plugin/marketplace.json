@@ -1,13 +1,13 @@
 {
   "name": "watch",
-  "metadata": { "description": "Lets Claude watch videos and call recordings: frames + local transcript + speaker labels, then a structured breakdown." },
+  "metadata": { "description": "Lets Claude watch videos and call recordings: subtitles or a local transcript first, frames only where the text points, speaker labels, then a structured breakdown." },
   "owner": { "name": "Victor Shulga", "url": "https://github.com/victor-shulga" },
   "plugins": [
     {
       "name": "watch",
       "source": "./",
-      "description": "Turns any video or call recording into frames, contact sheets and a local transcript Claude can read, then writes a breakdown (hook, timeline, on-screen text, CTA; or decisions, next steps and objections for calls).",
-      "version": "0.1.0",
+      "description": "Turns any video or call recording into text Claude can read (the platform's subtitles, or a local transcript) and takes frames only at the seconds the text points to, then writes a breakdown (hook, timeline, on-screen text, CTA; or decisions, next steps and objections for calls).",
+      "version": "0.2.0",
       "keywords": ["video", "transcription", "call-recording"],
       "author": { "name": "Victor Shulga" }
     }

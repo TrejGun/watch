@@ -4,12 +4,15 @@
 # dependencies = ["yt-dlp", "imageio-ffmpeg", "faster-whisper", "av<17", "sherpa-onnx", "numpy"]
 # ///
 # av<17: PyAV 19 dropped open(metadata_errors=...), faster-whisper 1.2.1 still passes it -> every transcript came back empty
-"""watch: turn a video (URL or local file) into frames + contact sheets + transcript for Claude.
+"""watch: turn a video (URL or local file) into text for Claude; pictures only where the text points.
 
-Usage: uv run watch.py <url|file> [--out DIR] [--max-frames 36] [--model small] [--lang uk] [--no-transcript]
+Usage: uv run watch.py <url|file> [--out DIR] [--model small] [--lang uk] [--frames [--max-frames 36]]
+       uv run watch.py --shots <run dir> <time> [<time> ...]     (time: 754, 12:34 or 1:02:03)
        uv run watch.py <call recording> --call [--speakers 2] [--no-diarize]
+Text first: the platform's own subtitles (manual, then the original-language auto captions); whisper only
+when there are none. No video is downloaded and no frame is taken unless --frames or --shots asks for it.
 """
-import argparse, json, os, re, shutil, subprocess, sys, time, urllib.request
+import argparse, html, json, os, re, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -29,23 +32,105 @@ def slugify(s):
 
 # ---------- download ----------
 
-def via_ytdlp(url, out):
+QUIET = {"quiet": True, "no_warnings": True, "noprogress": True}
+
+
+def meta_of(info):
+    return {k: info.get(k) for k in ("title", "description", "uploader", "channel", "upload_date",
+                                     "view_count", "like_count", "comment_count", "repost_count", "duration", "webpage_url")}
+
+
+def via_ytdlp(url, out, audio_only=False):
     import yt_dlp
+    name = "audio" if audio_only else "video"
     opts = {
-        "outtmpl": str(out / "video.%(ext)s"),
-        "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
-        "merge_output_format": "mp4",
+        "outtmpl": str(out / f"{name}.%(ext)s"),
+        "format": "ba/b" if audio_only else "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
         "ffmpeg_location": FF,
-        "quiet": True, "no_warnings": True, "noprogress": True,
+        **QUIET,
     }
+    if not audio_only:
+        opts["merge_output_format"] = "mp4"
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
-    files = sorted(out.glob("video.*"))
+    files = sorted(out.glob(f"{name}.*"))
     if not files:
         raise RuntimeError("yt-dlp produced no file")
-    meta = {k: info.get(k) for k in ("title", "description", "uploader", "channel", "upload_date",
-                                     "view_count", "like_count", "comment_count", "repost_count", "duration", "webpage_url")}
-    return files[0], meta
+    return files[0], meta_of(info)
+
+
+def pick_subs(info, lang):
+    """-> (key, automatic) of the subtitle track to read, or None. Manual subtitles first; of the automatic
+    captions only the original-language track (YouTube lists machine translations into every language too)."""
+    manual = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"}
+    auto = info.get("automatic_captions") or {}
+    want = lang or info.get("language")
+    if want:
+        for k in manual:
+            if k == want or k.startswith(want + "-"):
+                return k, False
+    elif len(manual) == 1:
+        return next(iter(manual)), False
+    orig = next((k for k in auto if k.endswith("-orig")), None)
+    if orig and (not want or orig.startswith(want)):
+        return orig, True
+    if want and want in auto:
+        return want, True
+    return None
+
+
+def parse_vtt(text):
+    """WebVTT -> rows. Auto captions roll: each cue repeats the line before it, so a line already emitted
+    among the last few is skipped."""
+    rows, recent = [], []
+    for block in re.split(r"\n\s*\n", text):
+        lines = block.splitlines()
+        i = next((n for n, l in enumerate(lines) if "-->" in l), None)
+        if i is None:
+            continue
+        m = re.findall(r"(?:(\d+):)?(\d+):(\d+)\.(\d+)", lines[i])
+        if len(m) < 2:
+            continue
+        start, end = (int(h or 0) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000 for h, mi, s, ms in m[:2])
+        for l in lines[i + 1:]:
+            t = html.unescape(re.sub(r"<[^>]+>", "", l)).strip()
+            if not t or t in recent:
+                continue
+            recent = (recent + [t])[-3:]
+            rows.append({"start": round(start, 1), "end": round(end, 1), "text": t})
+    # captions come in short lines; join neighbours into rows of up to ROW_CHARS, so fewer timestamps cost tokens
+    merged = []
+    for r in rows:
+        if merged and len(merged[-1]["text"]) + len(r["text"]) < ROW_CHARS and r["start"] - merged[-1]["end"] < 2:
+            merged[-1]["text"] += " " + r["text"]
+            merged[-1]["end"] = r["end"]
+        else:
+            merged.append(dict(r))
+    return merged
+
+
+ROW_CHARS = 160  # our own choice: about one spoken sentence a row
+
+
+def ytdlp_subs(url, out, lang):
+    """-> (meta, (lang, rows) or None). Reads the platform's subtitles without downloading the video."""
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"skip_download": True, **QUIET}) as ydl:
+        info = ydl.extract_info(url, download=False)
+    picked = pick_subs(info, lang)
+    if not picked:
+        return meta_of(info), None
+    key, automatic = picked
+    opts = {"skip_download": True, "writesubtitles": not automatic, "writeautomaticsub": automatic,
+            "subtitleslangs": [key], "subtitlesformat": "vtt", "outtmpl": str(out / "subs"), **QUIET}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
+    files = sorted(out.glob("subs*.vtt"))
+    if not files:
+        return meta_of(info), None
+    rows = parse_vtt(files[0].read_text(encoding="utf-8"))
+    log(f"subtitles: {key} ({'automatic' if automatic else 'manual'}), {len(rows)} lines, no whisper needed")
+    return meta_of(info), (key.removesuffix("-orig"), rows) if rows else None
 
 
 def apify_token():
@@ -107,17 +192,18 @@ def via_apify(url, out):
     return f, meta
 
 
-def fetch(src, out):
+def fetch(src, out, audio_only=False):
     p = Path(src).expanduser()
     if p.exists():
         dst = out / ("video" + p.suffix)
-        dst.symlink_to(p.resolve())
+        if not dst.exists():
+            dst.symlink_to(p.resolve())
         return dst, {"title": p.name, "source": "local"}
     try:
-        return via_ytdlp(src, out)
+        return via_ytdlp(src, out, audio_only)
     except Exception as e:
         log(f"yt-dlp: {str(e).splitlines()[0][:200]}")
-        for f in out.glob("video.*"):
+        for f in [*out.glob("video.*"), *out.glob("audio.*")]:
             f.unlink()
         return via_apify(src, out)
 
@@ -159,6 +245,58 @@ def frames(video, out, dur, max_frames):
         ts = [x["t"] for x in stamped[k * 6:(k + 1) * 6]]
         sheets.append({"file": str(s), "frames_t": ts})
     return step, stamped, sheets
+
+
+def seconds(t):
+    s = 0.0
+    for part in t.split(":"):
+        s = s * 60 + float(part)
+    return s
+
+
+SHOT_LEAD_S = 1.0  # our own choice: the clip for a shot starts this much before it and lasts twice as long
+
+
+def clip_at(url, s, sdir):
+    """Download only a few seconds of the video around s (yt-dlp download ranges); -> (file, offset of s)."""
+    import yt_dlp
+    from yt_dlp.utils import download_range_func
+    start = max(0.0, s - SHOT_LEAD_S)
+    # a partial download checks for "ffmpeg" on PATH alone (ffmpeg_location is not consulted there), and
+    # imageio-ffmpeg's binary has another name: link it as ffmpeg and put its folder on PATH for this process
+    ffdir = Path.home() / ".cache" / "watch-models" / "bin"
+    ffdir.mkdir(parents=True, exist_ok=True)
+    link = ffdir / "ffmpeg"
+    if link.resolve() != Path(FF).resolve():
+        link.unlink(missing_ok=True)
+        link.symlink_to(FF)
+    os.environ["PATH"] = f"{ffdir}{os.pathsep}{os.environ.get('PATH', '')}"
+    opts = {"outtmpl": str(sdir / "clip.%(ext)s"), "format": "bv*[height<=1080][ext=mp4]/bv*/b",
+            "download_ranges": download_range_func(None, [(start, s + SHOT_LEAD_S)]),
+            "force_keyframes_at_cuts": True, "ffmpeg_location": str(ffdir), **QUIET}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
+    files = sorted(sdir.glob("clip.*"))
+    if not files:
+        raise RuntimeError(f"yt-dlp produced no clip at {s:.0f} s")
+    return files[0], s - start
+
+
+def shots(out, times):
+    """One full frame (1280 px) at each given time of an existing run. A video already in the run dir (local
+    file, --frames) is cut directly; otherwise only a few seconds around each time are downloaded."""
+    man = json.loads((out / "manifest.json").read_text())
+    video = next((f for f in sorted(out.glob("video.*")) if probe(f)[1]), None)
+    sdir = out / "shots"
+    sdir.mkdir(exist_ok=True)
+    for t in times:
+        s = seconds(t)
+        f = sdir / f"shot_{int(s // 3600)}h{int(s % 3600 // 60):02d}m{int(s % 60):02d}s.jpg"
+        src, at = (video, s) if video else clip_at(man["source"], s, sdir)
+        ff("-ss", f"{at:.2f}", "-i", str(src), "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "3", str(f))
+        if not video:
+            src.unlink()
+        print(f)
 
 
 # ---------- transcript ----------
@@ -346,11 +484,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source", nargs="?")
     ap.add_argument("--out")
+    ap.add_argument("--frames", action="store_true", help="also download the video and make contact sheets (off by default)")
     ap.add_argument("--max-frames", type=int, default=None)
+    ap.add_argument("--shots", nargs="+", metavar="ARG", help="RUN_DIR then times: one full frame at each time")
     ap.add_argument("--model", default="small")
     ap.add_argument("--lang", default=None)
+    ap.add_argument("--whisper", action="store_true", help="ignore the platform's subtitles, transcribe locally")
     ap.add_argument("--no-transcript", action="store_true")
-    ap.add_argument("--call", action="store_true", help="call recording: sparse frames, speaker labels, audio-only OK")
+    ap.add_argument("--call", action="store_true", help="call recording: speaker labels, audio-only OK")
     ap.add_argument("--speakers", type=int, default=-1, help="known number of speakers (better accuracy); -1 = auto")
     ap.add_argument("--no-diarize", action="store_true")
     ap.add_argument("--threshold", type=float, default=0.5, help="auto-clustering distance; higher = fewer speakers")
@@ -358,6 +499,10 @@ def main():
     a = ap.parse_args()
     if a.rediarize:
         return rediarize(Path(a.rediarize), a.speakers, a.threshold)
+    if a.shots:
+        if len(a.shots) < 2:
+            ap.error("--shots needs a run dir and at least one time")
+        return shots(Path(a.shots[0]), a.shots[1:])
     if not a.source:
         ap.error("source is required")
     if a.max_frames is None:
@@ -365,13 +510,21 @@ def main():
 
     out = Path(a.out) if a.out else RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{slugify(a.source)}"
     out.mkdir(parents=True, exist_ok=True)
-    video, meta = fetch(a.source, out)
-    dur, has_video = probe(video)
-    log(f"media ok: {dur / 60:.1f} min, video={'yes' if has_video else 'no (audio only)'}")
-    step, fr, sheets = frames(video, out, dur, a.max_frames) if has_video else (0, [], [])
+    timing, lang, tr, n_spk, subs, meta, video = {}, None, [], 0, None, {}, None
+    local = Path(a.source).expanduser().exists()
+    if not local and not (a.call or a.frames or a.whisper or a.no_transcript):
+        meta, subs = ytdlp_subs(a.source, out, a.lang)
+    if subs:
+        lang, tr = subs
+        dur, has_video = float(meta.get("duration") or (tr[-1]["end"] if tr else 0)), False
+    else:
+        video, fetched = fetch(a.source, out, audio_only=not a.frames)
+        meta = meta or fetched
+        dur, has_video = probe(video)
+        log(f"media ok: {dur / 60:.1f} min, video={'yes' if has_video else 'no (audio only)'}")
+    step, fr, sheets = frames(video, out, dur, a.max_frames) if a.frames and has_video else (0, [], [])
 
-    timing, lang, tr, n_spk = {}, None, [], 0
-    wav = None if a.no_transcript else extract_wav(video, out)
+    wav = None if subs or a.no_transcript else extract_wav(video, out)
     if wav:
         t0 = time.time()
         lang, tr = transcribe(wav, a.model, a.lang, words=a.call)
@@ -394,7 +547,8 @@ def main():
     (out / "segments.json").write_text(json.dumps(tr, ensure_ascii=False))
     if a.call and tr and "words" in tr[0]:
         (out / "words.json").write_text(json.dumps([w for r in tr for w in r["words"]], ensure_ascii=False))
-    manifest = {"source": a.source, "dir": str(out), "video": str(video), "duration_s": round(dur, 1),
+    manifest = {"source": a.source, "dir": str(out), "video": str(video) if video else None,
+                "transcript_from": "subtitles" if subs else ("whisper" if tr else None), "duration_s": round(dur, 1),
                 "frame_step_s": round(step, 2), "meta": meta, "transcript_lang": lang,
                 "transcript": str(out / "transcript.md"), "has_speech": bool(tr),
                 "mode": "call" if a.call else "video", "has_video": has_video, "speakers_found": n_spk,
@@ -402,12 +556,14 @@ def main():
                 "sheets": sheets, "frames": fr}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
 
-    print(json.dumps({k: manifest[k] for k in ("dir", "mode", "duration_s", "has_video", "frame_step_s", "meta", "transcript_lang", "has_speech", "speakers_found", "timing")},
-                     ensure_ascii=False, indent=2))
-    print(f"\nSHEETS ({len(sheets)}):")
-    for s in sheets:
-        print(f"  {s['file']}  t={s['frames_t']}")
-    print(f"\nFRAMES: {len(fr)} in {out / 'frames'}")
+    meta_short = {k: (v[:300] + "…" if isinstance(v, str) and len(v) > 300 else v) for k, v in meta.items()}
+    print(json.dumps({**{k: manifest[k] for k in ("dir", "mode", "duration_s", "transcript_from", "transcript_lang", "has_speech", "speakers_found", "timing")},
+                      "meta": meta_short}, ensure_ascii=False, indent=2))
+    if sheets:
+        print(f"\nSHEETS ({len(sheets)}):")
+        for s in sheets:
+            print(f"  {s['file']}  t={s['frames_t']}")
+    print(f"\nSHOTS: uv run --quiet --script {Path(__file__).resolve()} --shots {out} <time> [<time> ...]")
     if len(lines) > 400:
         print(f"\nTRANSCRIPT: {len(lines)} lines, too long for stdout -> Read {out / 'transcript.md'} in chunks")
     else:

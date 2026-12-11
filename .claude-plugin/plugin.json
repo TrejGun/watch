@@ -1,7 +1,7 @@
 {
   "name": "watch",
-  "version": "0.1.0",
-  "description": "Lets Claude watch a video or a call recording: YouTube, TikTok, Instagram Reels, LinkedIn, X, local files, Zoom/Meet/Loom calls. Samples frames into contact sheets, transcribes speech locally (faster-whisper, no API key), labels speakers on calls, then Claude writes a structured breakdown: hook, timeline, on-screen text, CTA, or decisions and objections for calls.",
+  "version": "0.2.0",
+  "description": "Lets Claude watch a video or a call recording: YouTube, TikTok, Instagram Reels, LinkedIn, X, local files, Zoom/Meet/Loom calls. Text first: the platform's own subtitles without downloading the video, or a local faster-whisper transcript (no API key); then single frames only at the seconds the text points to. Labels speakers on calls, then Claude writes a structured breakdown: hook, timeline, on-screen text, CTA, or decisions and objections for calls.",
   "author": { "name": "Victor Shulga", "url": "https://github.com/victor-shulga" },
   "keywords": ["video", "transcription", "whisper", "tiktok", "youtube", "reels", "call-recording", "diarization"],
   "license": "MIT",
