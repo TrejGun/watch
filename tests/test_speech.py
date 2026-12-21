@@ -1,4 +1,24 @@
-from watch_core.speech import label, overlap_speaker, who
+import pytest
+
+from watch_core.speech import is_no_speech, label, overlap_speaker, who
+
+
+def said(*texts):
+    return [{"start": float(i), "end": float(i + 1), "text": t} for i, t in enumerate(texts)]
+
+
+@pytest.mark.parametrize("rows, dur_s, silent", [
+    (said("You"), 41.3, True),                       # 9jGxn1jZQxk: music only, whisper's one hallucinated word
+    (said("you", "you"), 6769.4, True),              # 1RUnhYzVnZk: 113 min without commentary
+    (said("Thank you."), 0.0, True),                 # a known hallucination, even without a duration
+    (said("[Music]"), 120.0, True),
+    (said("so this is it", "okay"), 3600.0, True),   # a few real words in an hour: not a transcript
+    ([], 300.0, True),
+    (said(*["the duplicants need oxygen"] * 40), 60.0, False),   # 160 words a minute: speech
+    (said("Build the electrolyzer here, then the pump."), 0.0, False),  # duration unknown: real words stay
+])
+def test_is_no_speech(rows, dur_s, silent):
+    assert is_no_speech(rows, dur_s) is silent
 
 TURNS = [(0.0, 5.0, 7), (5.0, 10.0, 3), (12.0, 15.0, 7)]
 

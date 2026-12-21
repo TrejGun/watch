@@ -19,8 +19,8 @@ import time
 from pathlib import Path
 
 from watch_core.media import extract_wav, fetch, frames, probe, shots
-from watch_core.output import parse_transcript_md, render_lines, speaker_share
-from watch_core.speech import diarize, label, transcribe
+from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
+from watch_core.speech import diarize, is_no_speech, label, transcribe
 from watch_core.subs import ytdlp_subs
 from watch_core.util import RUNS, log, meta_of, slugify, ytdlp_info
 
@@ -81,7 +81,7 @@ def rediarize(out, speakers, threshold):
     n = label(tr, diarize(wav, speakers, threshold))
     wav.unlink(missing_ok=True)
     lines = render_lines(tr, man["duration_s"])
-    (out / "transcript.md").write_text("\n".join(lines) + "\n")
+    (out / "transcript.md").write_text(transcript_text(lines))
     seg_file.write_text(json.dumps(tr, ensure_ascii=False))
     man.update(speakers_found=n, speaker_share=speaker_share(tr))
     man.setdefault("timing", {})["diarize_s"] = round(time.time() - t0)
@@ -116,6 +116,9 @@ def run(a):
         t0 = time.time()
         lang, tr = transcribe(wav, a.model, a.lang, words=a.call)
         timing["transcribe_s"] = round(time.time() - t0)
+        if tr and is_no_speech(tr, dur):
+            log(f"no speech: whisper heard only {' '.join(r['text'] for r in tr)[:80]!r} in {dur / 60:.1f} min")
+            tr = []
         if a.call and not a.no_diarize and tr:
             t0 = time.time()
             try:
@@ -126,7 +129,7 @@ def run(a):
         wav.unlink(missing_ok=True)
 
     lines = render_lines(tr, dur)
-    (out / "transcript.md").write_text("\n".join(lines) + "\n")
+    (out / "transcript.md").write_text(transcript_text(lines))
     (out / "segments.json").write_text(json.dumps(tr, ensure_ascii=False))
     if a.call and tr and "words" in tr[0]:
         (out / "words.json").write_text(json.dumps([w for r in tr for w in r["words"]], ensure_ascii=False))
