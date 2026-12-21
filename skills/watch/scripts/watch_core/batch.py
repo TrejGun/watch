@@ -97,6 +97,18 @@ def fmt_len(s):
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
+def source_of(man):
+    """Where a run's text came from, as the index says it."""
+    got = man.get("transcript_from")
+    if got == "subtitles":
+        return "auto captions" if (man.get("subtitles") or {}).get("automatic") else "subtitles"
+    if got == "whisper" and man.get("engine") == "mlx":
+        return "whisper (Apple GPU)"
+    if got:
+        return got
+    return "no speech" if man.get("has_speech") is False else ""
+
+
 def index_row(n, d, item, error=None):
     try:
         man = json.loads((Path(d) / "manifest.json").read_text())
@@ -105,9 +117,7 @@ def index_row(n, d, item, error=None):
     if not man:
         return {"n": n, "title": item.get("title") or item["url"], "length": "", "id": item_id(item) or "",
                 "file": "", "words": 0, "source": f"failed: {error}" if error else "not done"}
-    sub = man.get("subtitles") or {}
-    source = ("auto captions" if sub.get("automatic") else "subtitles") if man.get("transcript_from") == "subtitles" \
-        else (man.get("transcript_from") or ("no speech" if man.get("has_speech") is False else ""))
+    source = source_of(man)
     return {"n": n, "title": (man.get("meta") or {}).get("title") or item.get("title") or item["url"],
             "length": fmt_len(man.get("duration_s")), "id": item_id(item) or "",
             "file": f"{Path(d).name}/transcript.md", "words": words(Path(d) / "transcript.md"), "source": source}

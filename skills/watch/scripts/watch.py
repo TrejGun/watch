@@ -21,7 +21,7 @@ from pathlib import Path
 
 from watch_core.media import extract_wav, fetch, frames, probe, shots
 from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
-from watch_core.speech import ENGINES, diarize, is_no_speech, label, transcribe, whisper_prompt
+from watch_core.speech import ENGINES, resolve_engine, diarize, is_no_speech, label, transcribe, whisper_prompt
 from watch_core.batch import is_list_url, list_entries, pick, read_list, run_batch
 from watch_core.comments import render_comments, ytdlp_comments
 from watch_core.subs import SUBS_KINDS, ytdlp_subs
@@ -111,7 +111,7 @@ def rediarize(out, speakers, threshold):
 def run(a, report=True):
     out = Path(a.out) if a.out else RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{slugify(a.source)}"
     out.mkdir(parents=True, exist_ok=True)
-    timing, lang, tr, n_spk, subs, meta, video = {}, None, [], 0, None, {}, None
+    timing, lang, tr, n_spk, subs, meta, video, engine = {}, None, [], 0, None, {}, None, None
     local = Path(a.source).expanduser().exists()
     if wants_subs(a, local):
         meta, subs = ytdlp_subs(a.source, out, a.lang, a.subs)
@@ -133,7 +133,8 @@ def run(a, report=True):
     if wav:
         t0 = time.time()
         prompt = whisper_prompt(a.hints, meta)
-        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call, prompt=prompt, engine=a.engine)
+        engine = resolve_engine(a.engine, whisper_lang(a.lang))
+        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call, prompt=prompt, engine=engine)
         timing["transcribe_s"] = round(time.time() - t0)
         if tr and is_no_speech(tr, dur, prompt):
             log(f"no speech: whisper heard only {' '.join(r['text'] for r in tr)[:80]!r} in {dur / 60:.1f} min")
@@ -163,7 +164,9 @@ def run(a, report=True):
     if a.call and tr and "words" in tr[0]:
         (out / "words.json").write_text(json.dumps([w for r in tr for w in r["words"]], ensure_ascii=False))
     manifest = {"source": a.source, "dir": str(out), "video": str(video) if video else None,
-                "transcript_from": "subtitles" if subs else ("whisper" if tr else None),
+                "transcript_from": "subtitles" if subs else (
+                    ("parakeet" if engine == "parakeet" else "whisper") if tr else None),
+                "engine": None if subs else engine,
                 "subtitles": {"track": subs["track"], "automatic": subs["automatic"]} if subs else None,
                 "duration_s": round(dur, 1),
                 "frame_step_s": round(step, 2), "meta": meta, "transcript_lang": lang,
