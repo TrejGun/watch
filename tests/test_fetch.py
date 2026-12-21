@@ -86,3 +86,36 @@ def test_partial_files_are_removed_between_tries(tmp_path, monkeypatch, apify):
     with pytest.raises(RuntimeError):
         media.fetch(YOUTUBE, tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+def clipper(errors):
+    """A stand-in for download_clip: fails with the given messages in turn, leaving a partial clip, then succeeds."""
+    calls = []
+
+    def download(url, sdir, start, end):
+        calls.append((start, end))
+        if errors:
+            (sdir / "clip.mp4.part").write_bytes(b"x")
+            raise RuntimeError(errors.pop(0))
+        (sdir / "clip.mp4").write_bytes(b"x")
+
+    return download, calls
+
+
+@pytest.mark.parametrize("error", ["ERROR: ffmpeg exited with code 8", E403])
+def test_shot_clip_is_retried_on_a_passing_error(tmp_path, monkeypatch, error):
+    # PLjdeWIDW1U --shots 1:00 failed once with "ffmpeg exited with code 8" and passed on the next run (#18)
+    download, calls = clipper([error])
+    monkeypatch.setattr(media, "download_clip", download)
+    clip, offset = media.clip_at(YOUTUBE, 60.0, tmp_path)
+    assert clip.name == "clip.mp4" and offset == media.SHOT_LEAD_S
+    assert calls == [(59.0, 61.0)] * 2
+    assert [p.name for p in tmp_path.iterdir()] == ["clip.mp4"]
+
+
+def test_shot_clip_other_errors_are_not_retried(tmp_path, monkeypatch):
+    download, calls = clipper(["ERROR: Video unavailable"])
+    monkeypatch.setattr(media, "download_clip", download)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        media.clip_at(YOUTUBE, 60.0, tmp_path)
+    assert len(calls) == 1
