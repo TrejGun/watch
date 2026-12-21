@@ -16,7 +16,7 @@ APIFY_ACTORS = {
 }
 SHOT_LEAD_S = 1.0  # our own choice: the clip for a shot starts this much before it and lasts twice as long
 # YouTube answers a media download with 403 now and then; the same request passes seconds later (#2)
-TRANSIENT = ("HTTP Error 403", "HTTP Error 410")
+TRANSIENT = ("HTTP Error 403", "HTTP Error 410", "HTTP Error 429")
 DOWNLOAD_TRIES = 3
 RETRY_PAUSE_S = 10
 

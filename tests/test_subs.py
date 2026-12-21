@@ -41,6 +41,38 @@ def test_pick_subs_handles_missing_keys():
     assert pick_subs({}, None) is None
 
 
+BOTH = info("en", manual=["en", "de"], auto=["en-orig", "ru-en"])
+
+
+@pytest.mark.parametrize("lang, kind, expected", [
+    # a priority list (#8): the first language that has any track wins, manual before auto within it
+    ("ru,en", "any", ("en", False)),
+    ("de,en", "any", ("de", False)),
+    ("fr, en", "any", ("en", False)),
+    ("fr,es", "any", None),
+    # --subs narrows the kind
+    ("en", "auto", ("en-orig", True)),
+    ("en", "manual", ("en", False)),
+    ("de", "auto", None),
+])
+def test_pick_subs_priority_and_kind(lang, kind, expected):
+    assert pick_subs(BOTH, lang, kind) == expected
+
+
+def test_pick_subs_skips_machine_translations():
+    # YouTube lists a machine translation of the original into every language as a plain key ("ru");
+    # where an -orig track exists, a plain auto key is a translation, never the speech
+    case = info("en", auto=["en-orig", "ru", "de"])
+    assert pick_subs(case, "ru") is None
+    assert pick_subs(case, "ru,en") == ("en-orig", True)
+
+
+def test_pick_subs_auto_only_track_of_a_later_language():
+    case = info("en", manual=["de"], auto=["en-orig"])
+    assert pick_subs(case, "en,de") == ("en-orig", True)
+    assert pick_subs(case, "en,de", "manual") == ("de", False)
+
+
 VTT = """WEBVTT
 Kind: captions
 Language: en

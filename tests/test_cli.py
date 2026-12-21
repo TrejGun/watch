@@ -8,6 +8,19 @@ def test_parse_args_defaults():
     assert a.source == "https://youtu.be/x" and a.model == "small" and a.max_frames == 36
 
 
+def test_parse_args_subs_kind_and_whisper_language():
+    a = watch.parse_args(["src", "--lang", "ru,en", "--subs", "manual"])
+    assert a.subs == "manual"
+    assert watch.whisper_lang(a.lang) == "ru"
+    assert watch.whisper_lang(None) is None
+    assert watch.parse_args(["src"]).subs == "any"
+
+
+def test_parse_args_rejects_unknown_subs_kind():
+    with pytest.raises(SystemExit):
+        watch.parse_args(["src", "--subs", "both"])
+
+
 def test_parse_args_call_has_fewer_frames():
     assert watch.parse_args(["call.m4a", "--call"]).max_frames == 24
 

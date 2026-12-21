@@ -21,7 +21,7 @@ from pathlib import Path
 from watch_core.media import extract_wav, fetch, frames, probe, shots
 from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
 from watch_core.speech import diarize, is_no_speech, label, transcribe
-from watch_core.subs import ytdlp_subs
+from watch_core.subs import SUBS_KINDS, ytdlp_subs
 from watch_core.util import RUNS, log, meta_of, slugify, ytdlp_info
 
 
@@ -33,7 +33,8 @@ def parse_args(argv=None):
     ap.add_argument("--max-frames", type=int, default=None)
     ap.add_argument("--shots", nargs="+", metavar="ARG", help="RUN_DIR then times: one full frame at each time")
     ap.add_argument("--model", default="small")
-    ap.add_argument("--lang", default=None)
+    ap.add_argument("--lang", default=None, help="language, or a priority list for subtitles (ru,en); whisper takes the first")
+    ap.add_argument("--subs", choices=SUBS_KINDS, default="any", help="which subtitle tracks may be read")
     ap.add_argument("--whisper", action="store_true", help="ignore the platform's subtitles, transcribe locally")
     ap.add_argument("--no-transcript", action="store_true")
     ap.add_argument("--call", action="store_true", help="call recording: speaker labels, audio-only OK")
@@ -49,6 +50,11 @@ def parse_args(argv=None):
     if a.max_frames is None:
         a.max_frames = 24 if a.call else 36
     return a
+
+
+def whisper_lang(lang):
+    """Whisper takes one language: the first of a --lang priority list."""
+    return lang.split(",")[0].strip() if lang else None
 
 
 def wants_subs(a, local):
@@ -96,9 +102,9 @@ def run(a):
     timing, lang, tr, n_spk, subs, meta, video = {}, None, [], 0, None, {}, None
     local = Path(a.source).expanduser().exists()
     if wants_subs(a, local):
-        meta, subs = ytdlp_subs(a.source, out, a.lang)
+        meta, subs = ytdlp_subs(a.source, out, a.lang, a.subs)
     if subs:
-        lang, tr = subs
+        lang, tr = subs["lang"], subs["rows"]
         dur, has_video = float(meta.get("duration") or (tr[-1]["end"] if tr else 0)), False
     elif media_needed(a, local, subs):
         video, fetched = fetch(a.source, out, audio_only=not a.frames)
@@ -114,7 +120,7 @@ def run(a):
     wav = None if subs or a.no_transcript else extract_wav(video, out)
     if wav:
         t0 = time.time()
-        lang, tr = transcribe(wav, a.model, a.lang, words=a.call)
+        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call)
         timing["transcribe_s"] = round(time.time() - t0)
         if tr and is_no_speech(tr, dur):
             log(f"no speech: whisper heard only {' '.join(r['text'] for r in tr)[:80]!r} in {dur / 60:.1f} min")
@@ -134,7 +140,9 @@ def run(a):
     if a.call and tr and "words" in tr[0]:
         (out / "words.json").write_text(json.dumps([w for r in tr for w in r["words"]], ensure_ascii=False))
     manifest = {"source": a.source, "dir": str(out), "video": str(video) if video else None,
-                "transcript_from": "subtitles" if subs else ("whisper" if tr else None), "duration_s": round(dur, 1),
+                "transcript_from": "subtitles" if subs else ("whisper" if tr else None),
+                "subtitles": {"track": subs["track"], "automatic": subs["automatic"]} if subs else None,
+                "duration_s": round(dur, 1),
                 "frame_step_s": round(step, 2), "meta": meta, "transcript_lang": lang,
                 "transcript": str(out / "transcript.md"), "has_speech": bool(tr),
                 "mode": "call" if a.call else "video", "has_video": has_video, "speakers_found": n_spk,

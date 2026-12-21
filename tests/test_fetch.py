@@ -39,8 +39,9 @@ def apify(monkeypatch):
     return calls
 
 
-def test_transient_403_is_retried(tmp_path, monkeypatch, apify):
-    download, calls = downloader([E403])
+@pytest.mark.parametrize("error", [E403, "HTTP Error 410: Gone", "HTTP Error 429: Too Many Requests"])
+def test_transient_error_is_retried(tmp_path, monkeypatch, apify, error):
+    download, calls = downloader([error])
     monkeypatch.setattr(media, "via_ytdlp", download)
     f, meta = media.fetch(YOUTUBE, tmp_path, audio_only=True)
     assert meta == {"title": "t"}
