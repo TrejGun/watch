@@ -65,17 +65,23 @@ def pick_subs(info, lang):
     manual = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"}
     auto = info.get("automatic_captions") or {}
     want = lang or info.get("language")
+    # YouTube may give the video's language with a region (en-US) and its tracks without one (en, en-orig)
+    base = want.split("-")[0] if want else None
     if want:
         for k in manual:
             if k == want or k.startswith(want + "-"):
                 return k, False
+        for k in manual:
+            if k == base or k.startswith(base + "-"):
+                return k, False
     elif len(manual) == 1:
         return next(iter(manual)), False
     orig = next((k for k in auto if k.endswith("-orig")), None)
-    if orig and (not want or orig.startswith(want)):
+    if orig and (not want or orig.startswith(want) or orig.split("-")[0] == base):
         return orig, True
-    if want and want in auto:
-        return want, True
+    for k in (want, base):
+        if k and k in auto:
+            return k, True
     return None
 
 
