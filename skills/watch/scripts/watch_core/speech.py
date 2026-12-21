@@ -1,7 +1,7 @@
 """Speech: local whisper transcript, and offline diarization (who speaks when; no token)."""
 import re
 
-from .util import MODELS, http, log, words_per_minute
+from .util import MODELS, UA, http, log, words_per_minute
 
 # whisper on music or silence returns a word or two, most often "you" (#14); speech runs 100+ words a minute
 NO_SPEECH_WPM = 5
@@ -35,10 +35,96 @@ def whisper_prompt(hints, meta):
     return meta.get("title") or None
 
 
-def transcribe(wav, model, lang, words=False, prompt=None):
+ENGINES = ("auto", "cpu", "mlx")
+# the same whisper weights converted for Apple's GPU; 9x faster than faster-whisper on the CPU of an M1 Max (#3)
+MLX_URL = "https://huggingface.co/mlx-community/whisper-{model}-mlx/resolve/main/{file}"
+MLX_FILES = ("config.json", "weights.npz")
+
+
+def mlx_available():
+    import importlib.util
+    import platform
+    return (platform.system() == "Darwin" and platform.machine() == "arm64"
+            and importlib.util.find_spec("mlx_whisper") is not None)
+
+
+def pick_engine(engine):
+    """auto: the Apple GPU where there is one, else the CPU; mlx asked for where it cannot run falls back."""
+    if engine == "cpu":
+        return "cpu"
+    if mlx_available():
+        return "mlx"
+    if engine == "mlx":
+        log("mlx-whisper runs only on Apple Silicon with mlx-whisper installed; whisper on the CPU instead")
+    return "cpu"
+
+
+def download(url, dst):
+    """Stream url to dst through a .part file (huggingface_hub's own client stalled here at 4 MB)."""
+    import shutil
+    import urllib.request
+    part = dst.with_name(dst.name + ".part")
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60) as r, \
+            open(part, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    part.rename(dst)
+
+
+def mlx_model(model):
+    d = MODELS / f"whisper-{model}-mlx"
+    d.mkdir(parents=True, exist_ok=True)
+    for name in MLX_FILES:
+        if not (d / name).exists():
+            log(f"downloading mlx whisper {model}: {name} (once; ~480 MB for small)")
+            download(MLX_URL.format(model=model, file=name), d / name)
+    return d
+
+
+def read_wav(wav):
+    """16 kHz mono 16-bit wav -> float32 samples, so mlx-whisper needs no ffmpeg on PATH."""
+    import wave
+    import numpy as np
+    with wave.open(str(wav)) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def speech_spans(audio, sr=16000):
+    """(start, end) seconds where Silero VAD (shipped with faster-whisper) hears a voice. mlx-whisper has no VAD
+    of its own: over music it wrote "Whoo !!!" and lines of one repeated letter."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    return [(t["start"] / sr, t["end"] / sr) for t in get_speech_timestamps(audio, VadOptions())]
+
+
+def keep_speech(rows, spans):
+    """Only the rows that overlap a voice span."""
+    return [r for r in rows if any(r["start"] < e and r["end"] > s for s, e in spans)]
+
+
+def mlx_rows(result, words=False):
+    rows = []
+    for s in result.get("segments") or []:
+        r = {"start": round(s["start"], 1), "end": round(s["end"], 1), "text": s["text"].strip()}
+        if words and s.get("words"):
+            r["words"] = [(round(w["start"], 2), round(w["end"], 2), w["word"]) for w in s["words"]]
+        if r["text"]:
+            rows.append(r)
+    return rows
+
+
+def transcribe(wav, model, lang, words=False, prompt=None, engine="auto"):
+    engine = pick_engine(engine)
+    log(f"transcribing (whisper {model}, local, {'Apple GPU' if engine == 'mlx' else 'CPU'}; "
+        f"first run downloads the model)" + (f"; hints: {prompt[:80]!r}" if prompt else ""))
+    if engine == "mlx":
+        audio = read_wav(wav)
+        spans = speech_spans(audio)
+        if not spans:
+            return lang, []
+        import mlx_whisper
+        result = mlx_whisper.transcribe(audio, path_or_hf_repo=str(mlx_model(model)), language=lang,
+                                        word_timestamps=words, initial_prompt=prompt, verbose=None)
+        return result.get("language"), keep_speech(mlx_rows(result, words), spans)
     from faster_whisper import WhisperModel
-    log(f"transcribing (whisper {model}, local, first run downloads the model)"
-        + (f"; hints: {prompt[:80]!r}" if prompt else ""))
     m = WhisperModel(model, compute_type="int8")
     segs, info = m.transcribe(str(wav), language=lang, vad_filter=True, word_timestamps=words,
                               initial_prompt=prompt)
