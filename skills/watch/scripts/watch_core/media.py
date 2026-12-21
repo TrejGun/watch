@@ -16,7 +16,7 @@ APIFY_ACTORS = {
 }
 SHOT_LEAD_S = 1.0  # our own choice: the clip for a shot starts this much before it and lasts twice as long
 # YouTube answers a media download with 403 now and then; the same request passes seconds later (#2)
-TRANSIENT = ("HTTP Error 403", "HTTP Error 410")
+TRANSIENT = ("HTTP Error 403", "HTTP Error 410", "HTTP Error 429")
 DOWNLOAD_TRIES = 3
 RETRY_PAUSE_S = 10
 
@@ -177,10 +177,30 @@ def frames(video, out, dur, max_frames):
 
 
 def clip_at(url, s, sdir):
-    """Download only a few seconds of the video around s (yt-dlp download ranges); -> (file, offset of s)."""
+    """Download only a few seconds of the video around s (yt-dlp download ranges); -> (file, offset of s).
+    A passing media error is retried like fetch() does (#18)."""
+    start = max(0.0, s - SHOT_LEAD_S)
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            download_clip(url, sdir, start, s + SHOT_LEAD_S)
+            break
+        except Exception as e:
+            log(f"shot clip at {s:.0f} s (try {attempt}/{DOWNLOAD_TRIES}): {str(e).splitlines()[0][:200]}")
+            for f in sdir.glob("clip.*"):
+                f.unlink()
+            if attempt == DOWNLOAD_TRIES or not any(t in str(e) for t in (*TRANSIENT, "ffmpeg exited with code")):
+                raise
+            time.sleep(RETRY_PAUSE_S)
+    files = sorted(sdir.glob("clip.*"))
+    if not files:
+        raise RuntimeError(f"yt-dlp produced no clip at {s:.0f} s")
+    return files[0], s - start
+
+
+def download_clip(url, sdir, start, end):
+    """sdir/clip.<ext>: the video from start to end seconds."""
     import yt_dlp
     from yt_dlp.utils import download_range_func
-    start = max(0.0, s - SHOT_LEAD_S)
     # a partial download checks for "ffmpeg" on PATH alone (ffmpeg_location is not consulted there), and
     # imageio-ffmpeg's binary has another name: link it as ffmpeg and put its folder on PATH for this process
     ffdir = MODELS / "bin"
@@ -191,14 +211,10 @@ def clip_at(url, s, sdir):
         link.symlink_to(ffmpeg_exe())
     os.environ["PATH"] = f"{ffdir}{os.pathsep}{os.environ.get('PATH', '')}"
     opts = {"outtmpl": str(sdir / "clip.%(ext)s"), "format": "bv*[height<=1080][ext=mp4]/bv*/b",
-            "download_ranges": download_range_func(None, [(start, s + SHOT_LEAD_S)]),
+            "download_ranges": download_range_func(None, [(start, end)]),
             "force_keyframes_at_cuts": True, "ffmpeg_location": str(ffdir), **QUIET}
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
-    files = sorted(sdir.glob("clip.*"))
-    if not files:
-        raise RuntimeError(f"yt-dlp produced no clip at {s:.0f} s")
-    return files[0], s - start
 
 
 def shots(out, times):

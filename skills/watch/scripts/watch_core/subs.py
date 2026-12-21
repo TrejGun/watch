@@ -17,30 +17,47 @@ def captions_usable(rows, automatic, dur):
     return not automatic or dur <= 0 or words_per_minute(rows, dur) >= AUTO_MIN_WPM
 
 
-def pick_subs(info, lang):
-    """-> (key, automatic) of the subtitle track to read, or None. Manual subtitles first; of the automatic
-    captions only the original-language track (YouTube lists machine translations into every language too)."""
-    manual = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"}
-    auto = info.get("automatic_captions") or {}
-    want = lang or info.get("language")
+SUBS_KINDS = ("any", "manual", "auto")
+
+
+def pick_for(manual, auto, want):
+    """-> (key, automatic) of a track in one language, or None: manual first, then the original auto track."""
     # YouTube may give the video's language with a region (en-US) and its tracks without one (en, en-orig)
-    base = want.split("-")[0] if want else None
-    if want:
-        for k in manual:
-            if k == want or k.startswith(want + "-"):
-                return k, False
-        for k in manual:
-            if k == base or k.startswith(base + "-"):
-                return k, False
-    elif len(manual) == 1:
-        return next(iter(manual)), False
+    base = want.split("-")[0]
+    for k in manual:
+        if k == want or k.startswith(want + "-"):
+            return k, False
+    for k in manual:
+        if k == base or k.startswith(base + "-"):
+            return k, False
     orig = next((k for k in auto if k.endswith("-orig")), None)
-    if orig and (not want or orig.startswith(want) or orig.split("-")[0] == base):
-        return orig, True
+    if orig:  # the other automatic keys are machine translations of it
+        return (orig, True) if orig.startswith(want) or orig.split("-")[0] == base else None
     for k in (want, base):
-        if k and k in auto:
+        if k in auto:
             return k, True
     return None
+
+
+def pick_subs(info, lang, kind="any"):
+    """-> (key, automatic) of the subtitle track to read, or None. lang is one code or a priority list
+    ("ru,en"), else the video's own language; kind limits it to manual or automatic tracks. Of the automatic
+    captions only the original-language track counts (YouTube lists machine translations into every language)."""
+    manual = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"} if kind != "auto" else {}
+    auto = (info.get("automatic_captions") or {}) if kind != "manual" else {}
+    wants = [w.strip() for w in lang.split(",") if w.strip()] if lang else []
+    if not wants and info.get("language"):
+        wants = [info["language"]]
+    for want in wants:
+        hit = pick_for(manual, auto, want)
+        if hit:
+            return hit
+    if wants:
+        return None
+    if len(manual) == 1:
+        return next(iter(manual)), False
+    orig = next((k for k in auto if k.endswith("-orig")), None)
+    return (orig, True) if orig else None
 
 
 def parse_vtt(text):
@@ -73,27 +90,37 @@ def parse_vtt(text):
     return merged
 
 
-def ytdlp_subs(url, out, lang):
-    """-> (meta, (lang, rows) or None). Reads the platform's subtitles without downloading the video."""
+def download_subs(url, out, key, automatic):
+    """One subtitle track as out/subs.<key>.vtt."""
     import yt_dlp
-    info = ytdlp_info(url)
-    picked = pick_subs(info, lang)
-    if not picked:
-        return meta_of(info), None
-    key, automatic = picked
     opts = {"skip_download": True, "writesubtitles": not automatic, "writeautomaticsub": automatic,
             "subtitleslangs": [key], "subtitlesformat": "vtt", "outtmpl": str(out / "subs"), **QUIET}
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
+
+
+def ytdlp_subs(url, out, lang, kind="any"):
+    """-> (meta, subs or None); subs = {lang, rows, track, automatic}. Reads the platform's subtitles without
+    downloading the video."""
+    info = ytdlp_info(url)
+    picked = pick_subs(info, lang, kind)
+    if not picked:
+        return meta_of(info), None
+    key, automatic = picked
+    try:
+        download_subs(url, out, key, automatic)
+    except Exception as e:
+        log(f"subtitles: {key} could not be downloaded ({str(e).splitlines()[0][:160]}); whisper instead")
+        return meta_of(info), None
     files = sorted(out.glob("subs*.vtt"))
     if not files:
         return meta_of(info), None
     rows = parse_vtt(files[0].read_text(encoding="utf-8"))
-    kind = "automatic" if automatic else "manual"
-    if not captions_usable(rows, automatic, float(info.get("duration") or 0)):
-        wpm = words_per_minute(rows, float(info.get("duration") or 0))
-        log(f"subtitles: {key} ({kind}), {len(rows)} lines, {wpm:.0f} words a minute: too few for speech, "
-            f"ignored; whisper instead")
+    track = f"{key} ({'automatic' if automatic else 'manual'})"
+    dur = float(info.get("duration") or 0)
+    if not captions_usable(rows, automatic, dur):
+        log(f"subtitles: {track}, {len(rows)} lines, {words_per_minute(rows, dur):.0f} words a minute: "
+            f"too few for speech, ignored; whisper instead")
         return meta_of(info), None
-    log(f"subtitles: {key} ({kind}), {len(rows)} lines, no whisper needed")
-    return meta_of(info), (key.removesuffix("-orig"), rows)
+    log(f"subtitles: {track}, {len(rows)} lines, no whisper needed")
+    return meta_of(info), {"lang": key.removesuffix("-orig"), "rows": rows, "track": key, "automatic": automatic}

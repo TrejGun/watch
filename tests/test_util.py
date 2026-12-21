@@ -35,6 +35,13 @@ def test_meta_of_takes_only_known_keys():
 
 
 def test_heavy_dependencies_are_not_imported_at_load():
-    import watch_core.media, watch_core.output, watch_core.speech, watch_core.subs  # noqa: F401
-    for heavy in ("yt_dlp", "faster_whisper", "sherpa_onnx", "imageio_ffmpeg", "numpy"):
-        assert heavy not in sys.modules, heavy
+    # a fresh interpreter: other test files import numpy themselves
+    import subprocess
+    from pathlib import Path
+    scripts = Path(__file__).parent.parent / "skills" / "watch" / "scripts"
+    code = ("import sys, watch_core.batch, watch_core.comments, watch_core.media, watch_core.output, "
+            "watch_core.speech, watch_core.subs; "
+            "print([m for m in ('yt_dlp', 'faster_whisper', 'mlx_whisper', 'sherpa_onnx', 'imageio_ffmpeg', 'numpy')"
+            " if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code], cwd=scripts, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"

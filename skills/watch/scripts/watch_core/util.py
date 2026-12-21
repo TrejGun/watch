@@ -11,7 +11,7 @@ RUNS = Path.home() / ".claude" / "watch-runs"
 MODELS = Path.home() / ".cache" / "watch-models"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126 Safari/537.36"
 QUIET = {"quiet": True, "no_warnings": True, "noprogress": True}
-META_KEYS = ("title", "description", "uploader", "channel", "upload_date",
+META_KEYS = ("id", "title", "description", "uploader", "channel", "upload_date",
              "view_count", "like_count", "comment_count", "repost_count", "duration", "webpage_url")
 
 

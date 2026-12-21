@@ -29,8 +29,10 @@ uv run --quiet --script "<skill dir>/scripts/watch.py" "<url or path>"
 - Automatic captions too sparse for speech (a wrong-language track, music) are ignored, and whisper runs instead; the log says so. Manual subtitles are always taken.
 - No speech at all (music, a silent build) gives an empty `transcript.md`, `has_speech: false` and "(no speech detected)"; then the video shows its content on screen, and `--shots` is the way to read it.
 - `--no-transcript` on a URL reads only the metadata: nothing is downloaded.
-- Only without subtitles (or with `--whisper`, or for a local file) the audio alone is downloaded and transcribed locally by faster-whisper (`--model small|medium`, `medium` for noisy or non-English speech; the first run downloads ~460 MB).
-- `--lang ru` picks the subtitle and speech language when the platform does not say it.
+- Only without subtitles (or with `--whisper`, or for a local file) the audio alone is downloaded and transcribed locally by whisper (`--model small|medium`, `medium` for noisy or non-English speech; the first run downloads ~460 MB). On Apple Silicon it runs on the GPU (mlx-whisper, about 10× faster: 8 minutes of speech in ~25 s); elsewhere on the CPU (faster-whisper). `--engine cpu` forces the CPU. `--engine parakeet` (English only; another `--lang` falls back to whisper) uses NVIDIA Parakeet on the CPU: 7–12× faster than whisper there, worth it on a machine without an Apple GPU; no `--hints`, no word timings for `--call`.
+- `--lang ru` picks the subtitle and speech language when the platform does not say it; `--lang ru,en` is a priority list for subtitles (whisper takes the first). `--subs manual|auto` reads only that kind of track; `manifest.json` says which track was read (`subtitles.track`, `subtitles.automatic`).
+- `--comments [N]` also reads the top N comments (100 by default) into `comments.md`: pinned and the author's first, replies under their comment. Corrections, patch notes and better builds often live there.
+- Whisper is given the video's title as the words to expect; `--hints "Duplicant, Sporechid, Mealwood"` gives it the names and game terms it would mishear instead.
 - Output dir: `~/.claude/watch-runs/<timestamp>-<slug>/` with `manifest.json` (`transcript_from`: subtitles or whisper), `transcript.md`, `segments.json`. stdout prints the metadata and the transcript (a transcript over 400 lines is only named: Read it in chunks).
 - Download order for media: yt-dlp, then Apify (TikTok, Instagram; paid) only if `APIFY_TOKEN` or `~/.config/watch/apify_token` is set. Never set or print a token.
 
@@ -63,6 +65,19 @@ Answer in the user's language (quotes stay in the original language). Structure:
 9. **Takeaways**: 2–3 concrete things the user can reuse (hook pattern, format, angle).
 
 For short videos, sections 5–6 can merge into the timeline. Save the breakdown as `report.md` in the run dir only if the user asks or another step needs it.
+
+## Many videos (a playlist, a channel, a list)
+
+```bash
+uv run --quiet --script "<skill dir>/scripts/watch.py" "<playlist or channel url>" [--limit 20] [--match-title "seed|ranch"] [--jobs 3] [--out DIR]
+uv run --quiet --script "<skill dir>/scripts/watch.py" --batch ids.txt [--jobs 3] [--out DIR]
+```
+
+- A playlist or channel URL lists its videos (a channel's home means its Videos tab); `--batch` reads a file of URLs or ids, one a line, `#` for comments.
+- Each video goes to `<out>/<nn>-<id>/` with its usual files; `index.md` beside them has one row a video: title, length, id, transcript, words, where the text came from. It is rewritten after every video.
+- Run the same command again to resume: a video whose `manifest.json` names its id is skipped. A failure is retried once, then shows in the index with its cause.
+- `--jobs 3` reads three at a time: worth it for subtitles; whisper on the CPU gains little from it.
+- Never loop over `watch.py` in a shell `while read`: `uv run` reads stdin and eats lines of the list. Use `--batch`.
 
 ## Call mode (`--call`)
 
