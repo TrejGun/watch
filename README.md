@@ -86,11 +86,39 @@ The first run downloads the whisper model (~460 MB) and takes a minute or two.
 ## Structure
 
 ```
-.claude-plugin/        plugin.json, marketplace.json
-skills/watch/
-  SKILL.md             how Claude runs it and the breakdown formats
-  scripts/watch.py     downloader, frame sampler, transcriber, diarizer
+.claude-plugin/          plugin.json, marketplace.json
+skills/watch/            the skill: everything here ships to users
+  SKILL.md               how Claude runs it and the breakdown formats
+  scripts/watch.py       the command: arguments, then the steps in order (uv inline dependencies)
+  scripts/watch_core/    the code watch.py runs
+    util.py              logging, names, times, metadata, HTTP, ffmpeg
+    subs.py              the platform's subtitles: pick a track, read it, parse WebVTT
+    media.py             download (yt-dlp, Apify), probe, contact sheets, shots, audio
+    speech.py            whisper transcript, offline diarization, speaker labels
+    output.py            transcript.md lines, reading them back, speaker shares
+tests/                   development only: pytest, offline, no media stack needed
+pyproject.toml           development only: the test dependencies
 ```
+
+Heavy dependencies (yt-dlp, faster-whisper, sherpa-onnx, imageio-ffmpeg, numpy) are imported inside the
+functions that use them, so the pure logic imports and tests without them.
+
+## Tests
+
+The tests cover the pure logic: subtitle track choice, WebVTT parsing, probe parsing, the Apify request and
+metadata, speaker labels, transcript lines and the transcript.md parser, and the command-line arguments. They need
+no network, no ffmpeg and no models, and take well under a second.
+
+```bash
+uv run pytest            # creates .venv with pytest on the first run
+uv run pytest tests/test_subs.py -k region   # one file, or one case
+```
+
+Without uv: `python -m pip install pytest`, then `python -m pytest` from the repository root.
+
+`pyproject.toml` and `tests/` are for development only: the skill is `skills/watch/`, and neither `npx skills add`
+nor `/plugin install` needs them to run it. Downloading, whisper and diarization are not covered by the tests;
+check them by hand on one real video after a change there.
 
 ## License
 

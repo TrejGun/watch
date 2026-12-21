@@ -1,0 +1,18 @@
+# Development only: the tests and their tools. The skill itself (skills/watch) does not use this file:
+# watch.py declares its own dependencies inline and runs with `uv run --script`.
+[project]
+name = "watch-dev"
+version = "0"
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["skills/watch/scripts"]
+addopts = "-q"

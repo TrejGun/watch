@@ -1,0 +1,124 @@
+"""Speech: local whisper transcript, and offline diarization (who speaks when; no token)."""
+from .util import MODELS, http, log
+
+SEG_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/"
+           "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2")
+EMB_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+           "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx")
+
+
+def transcribe(wav, model, lang, words=False):
+    from faster_whisper import WhisperModel
+    log(f"transcribing (whisper {model}, local, first run downloads the model)")
+    m = WhisperModel(model, compute_type="int8")
+    segs, info = m.transcribe(str(wav), language=lang, vad_filter=True, word_timestamps=words)
+    rows = []
+    for s in segs:
+        r = {"start": round(s.start, 1), "end": round(s.end, 1), "text": s.text.strip()}
+        if words and s.words:
+            r["words"] = [(round(w.start, 2), round(w.end, 2), w.word) for w in s.words]
+        rows.append(r)
+    return info.language, rows
+
+
+def diar_models():
+    import tarfile
+    MODELS.mkdir(parents=True, exist_ok=True)
+    seg = MODELS / "sherpa-onnx-pyannote-segmentation-3-0" / "model.onnx"
+    if not seg.exists():
+        log("downloading speaker-segmentation model (~6 MB, once)")
+        tb = MODELS / "seg.tar.bz2"
+        tb.write_bytes(http(SEG_URL))
+        with tarfile.open(tb) as t:
+            t.extractall(MODELS)
+        tb.unlink()
+    emb = MODELS / EMB_URL.rsplit("/", 1)[1]
+    if not emb.exists():
+        log("downloading speaker-embedding model (~40 MB, once)")
+        emb.write_bytes(http(EMB_URL))
+    return seg, emb
+
+
+def diarize(wav, speakers, threshold=0.5):
+    import wave
+    import numpy as np
+    import sherpa_onnx
+    seg, emb = diar_models()
+    cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+            pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(seg))),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(emb)),
+        clustering=sherpa_onnx.FastClusteringConfig(num_clusters=speakers, threshold=threshold),
+        min_duration_on=0.3, min_duration_off=0.5)
+    if not cfg.validate():
+        raise RuntimeError("bad diarization config")
+    sd = sherpa_onnx.OfflineSpeakerDiarization(cfg)
+    with wave.open(str(wav)) as w:
+        audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+    log(f"diarizing ({'auto' if speakers < 0 else speakers} speakers)")
+    res = sd.process(audio).sort_by_start_time()
+    return [(r.start, r.end, r.speaker) for r in res]
+
+
+def overlap_speaker(a, b, turns):
+    """The speaker of the turn that overlaps [a, b] most, or None."""
+    best, top = None, 0.0
+    for x, y, spk in turns:
+        ov = min(b, y) - max(a, x)
+        if ov > top:
+            best, top = spk, ov
+    return best
+
+
+def who(a, b, turns):
+    """Speaker of a word: the turn that overlaps it most; a word in a gap goes to the nearest turn."""
+    best = overlap_speaker(a, b, turns)
+    if best is None and turns:
+        mid = (a + b) / 2
+        best = min(turns, key=lambda t: min(abs(mid - t[0]), abs(mid - t[1])))[2]
+    return best
+
+
+def _join(dst, src):
+    dst["text"] += src["text"]
+    dst["end"] = src["end"]
+    dst["words"] += src["words"]
+
+
+def label(rows, turns):
+    """Speaker per segment, or per word when word timestamps exist (then rows are re-split into turns in place).
+    Speakers are renamed S1, S2… by order of first appearance. -> number of speakers found."""
+    order = {}
+    if rows and all("words" in r for r in rows):
+        new = []
+        for r in rows:
+            for a, b, w in r["words"]:
+                spk = who(a, b, turns)
+                if spk is not None:
+                    order.setdefault(spk, f"S{len(order) + 1}")
+                lab = order.get(spk)
+                if new and new[-1].get("speaker") == lab and a - new[-1]["end"] < 1.5:
+                    _join(new[-1], {"text": w, "end": b, "words": [(a, b, w)]})
+                else:
+                    new.append({"start": a, "end": b, "text": w, "speaker": lab, "words": [(a, b, w)]})
+        # smoothing: a 1-2 word blip under 0.8 s between turns goes to the previous speaker
+        merged = []
+        for r in new:
+            blip = len(r["words"]) <= 2 and r["end"] - r["start"] < 0.8
+            same = merged and merged[-1].get("speaker") == r.get("speaker") and r["start"] - merged[-1]["end"] < 1.5
+            if merged and (blip or same):
+                _join(merged[-1], r)
+            else:
+                merged.append(r)
+        for r in merged:
+            r["text"] = r["text"].strip()
+            if not r["speaker"]:
+                r.pop("speaker")
+        rows[:] = merged
+        return len({r["speaker"] for r in rows if r.get("speaker")})
+    for r in rows:
+        best = overlap_speaker(r["start"], r["end"], turns)
+        if best is not None:
+            order.setdefault(best, f"S{len(order) + 1}")
+            r["speaker"] = order[best]
+    return len(order)
