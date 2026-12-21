@@ -81,6 +81,7 @@ The first run downloads the whisper model (~460 MB) and takes a minute or two.
 | imageio-ffmpeg | bundled ffmpeg: frames, contact sheets, audio | yes | installed by uv, no brew needed |
 | faster-whisper | local speech-to-text | for transcript | model auto-downloads on first run |
 | sherpa-onnx + k2-fsa models | speaker labels in `--call` | for calls | ~45 MB, auto-downloads, no token |
+| deno | the JavaScript runtime yt-dlp uses for YouTube; without it yt-dlp warns that some formats may be missing | no | `curl -fsSL https://deno.land/install.sh \| sh` |
 | Apify | fallback download when yt-dlp is blocked on TikTok / Instagram | no | `APIFY_TOKEN` env or `~/.config/watch/apify_token`; ~$0.01–0.02 per video |
 
 ## Structure
