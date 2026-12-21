@@ -48,6 +48,13 @@ def meta_of(info):
     return {k: info.get(k) for k in META_KEYS}
 
 
+def ytdlp_info(url):
+    """yt-dlp's metadata of a URL; nothing is downloaded."""
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"skip_download": True, **QUIET}) as ydl:
+        return ydl.extract_info(url, download=False)
+
+
 def http(url, token=None, data=None, timeout=300):
     headers = {"User-Agent": UA}
     if token:

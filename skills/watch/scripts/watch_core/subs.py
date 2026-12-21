@@ -2,7 +2,7 @@
 import html
 import re
 
-from .util import QUIET, log, meta_of, words_per_minute
+from .util import QUIET, log, meta_of, words_per_minute, ytdlp_info
 
 ROW_CHARS = 160  # our own choice: about one spoken sentence a row
 # automatic captions under this many words a minute are garble or music, not speech (#12): measured on 69 videos,
@@ -76,8 +76,7 @@ def parse_vtt(text):
 def ytdlp_subs(url, out, lang):
     """-> (meta, (lang, rows) or None). Reads the platform's subtitles without downloading the video."""
     import yt_dlp
-    with yt_dlp.YoutubeDL({"skip_download": True, **QUIET}) as ydl:
-        info = ydl.extract_info(url, download=False)
+    info = ytdlp_info(url)
     picked = pick_subs(info, lang)
     if not picked:
         return meta_of(info), None
