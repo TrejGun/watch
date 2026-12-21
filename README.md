@@ -96,6 +96,8 @@ skills/watch/            the skill: everything here ships to users
     subs.py              the platform's subtitles: pick a track, read it, parse WebVTT
     media.py             download (yt-dlp, Apify), probe, contact sheets, shots, audio
     speech.py            whisper transcript, offline diarization, speaker labels
+    comments.py          a video's top comments (--comments)
+    batch.py             many videos: a playlist, a channel or --batch FILE, resume, index.md
     output.py            transcript.md lines, reading them back, speaker shares
 tests/                   development only: pytest, offline, no media stack needed
 pyproject.toml           development only: the test dependencies

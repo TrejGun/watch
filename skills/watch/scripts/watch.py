@@ -21,6 +21,7 @@ from pathlib import Path
 from watch_core.media import extract_wav, fetch, frames, probe, shots
 from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
 from watch_core.speech import diarize, is_no_speech, label, transcribe, whisper_prompt
+from watch_core.batch import is_list_url, list_entries, pick, read_list, run_batch
 from watch_core.comments import render_comments, ytdlp_comments
 from watch_core.subs import SUBS_KINDS, ytdlp_subs
 from watch_core.util import RUNS, log, meta_of, slugify, ytdlp_info
@@ -39,6 +40,10 @@ def parse_args(argv=None):
     ap.add_argument("--hints", default=None, help="names and terms whisper should expect; default: the video's title")
     ap.add_argument("--comments", type=int, nargs="?", const=100, default=0, metavar="N",
                     help="also read the top N comments (default 100) into comments.md")
+    ap.add_argument("--batch", metavar="FILE", help="a file of URLs or ids, one a line: each into its own folder")
+    ap.add_argument("--jobs", type=int, default=1, help="videos at a time in a batch or playlist")
+    ap.add_argument("--match-title", metavar="REGEX", help="in a batch or playlist, only titles matching it")
+    ap.add_argument("--limit", type=int, default=None, help="in a batch or playlist, the first N videos only")
     ap.add_argument("--whisper", action="store_true", help="ignore the platform's subtitles, transcribe locally")
     ap.add_argument("--no-transcript", action="store_true")
     ap.add_argument("--call", action="store_true", help="call recording: speaker labels, audio-only OK")
@@ -49,7 +54,7 @@ def parse_args(argv=None):
     a = ap.parse_args(argv)
     if a.shots and len(a.shots) < 2:
         ap.error("--shots needs a run dir and at least one time")
-    if not (a.rediarize or a.shots or a.source):
+    if not (a.rediarize or a.shots or a.source or a.batch):
         ap.error("source is required")
     if a.max_frames is None:
         a.max_frames = 24 if a.call else 36
@@ -100,7 +105,7 @@ def rediarize(out, speakers, threshold):
     print(f"transcript: {out / 'transcript.md'} ({len(lines)} lines)")
 
 
-def run(a):
+def run(a, report=True):
     out = Path(a.out) if a.out else RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{slugify(a.source)}"
     out.mkdir(parents=True, exist_ok=True)
     timing, lang, tr, n_spk, subs, meta, video = {}, None, [], 0, None, {}, None
@@ -124,9 +129,10 @@ def run(a):
     wav = None if subs or a.no_transcript else extract_wav(video, out)
     if wav:
         t0 = time.time()
-        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call, prompt=whisper_prompt(a.hints, meta))
+        prompt = whisper_prompt(a.hints, meta)
+        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call, prompt=prompt)
         timing["transcribe_s"] = round(time.time() - t0)
-        if tr and is_no_speech(tr, dur):
+        if tr and is_no_speech(tr, dur, prompt):
             log(f"no speech: whisper heard only {' '.join(r['text'] for r in tr)[:80]!r} in {dur / 60:.1f} min")
             tr = []
         if a.call and not a.no_diarize and tr:
@@ -164,7 +170,12 @@ def run(a):
                 "comments": str(out / "comments.md") if n_comments is not None else None, "comments_count": n_comments,
                 "sheets": sheets, "frames": fr}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    if report:
+        print_report(manifest, meta, sheets, lines, out)
+    return manifest
 
+
+def print_report(manifest, meta, sheets, lines, out):
     meta_short = {k: (v[:300] + "…" if isinstance(v, str) and len(v) > 300 else v) for k, v in meta.items()}
     print(json.dumps({**{k: manifest[k] for k in ("dir", "mode", "duration_s", "transcript_from", "transcript_lang", "has_speech", "speakers_found", "timing")},
                       "meta": meta_short}, ensure_ascii=False, indent=2))
@@ -186,7 +197,27 @@ def main(argv=None):
         return rediarize(Path(a.rediarize), a.speakers, a.threshold)
     if a.shots:
         return shots(Path(a.shots[0]), a.shots[1:])
+    if a.batch or is_list_url(a.source):
+        return run_many(a)
     return run(a)
+
+
+def run_many(a):
+    """A playlist or channel URL, or --batch FILE: each video into <root>/<nn>-<id>/, index.md beside them."""
+    if a.batch:
+        items = [{"url": u} for u in read_list(Path(a.batch).expanduser().read_text())]
+    else:
+        items = list_entries(a.source)
+    items = pick(items, a.match_title, a.limit)
+    root = Path(a.out) if a.out else RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{slugify(a.batch or a.source)}"
+    log(f"batch: {len(items)} videos, {a.jobs} at a time, into {root}")
+
+    def one(item, d):
+        run(argparse.Namespace(**{**vars(a), "source": item["url"], "out": str(d), "batch": None}), report=False)
+
+    rows = run_batch(items, root, one, jobs=a.jobs)
+    print((root / "index.md").read_text() if rows else "(no videos)")
+    return rows
 
 
 if __name__ == "__main__":
