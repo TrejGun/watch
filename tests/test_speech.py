@@ -1,6 +1,19 @@
 import pytest
 
-from watch_core.speech import is_no_speech, label, overlap_speaker, who
+from watch_core.speech import is_no_speech, label, overlap_speaker, who, whisper_prompt
+
+
+@pytest.mark.parametrize("hints, meta, prompt", [
+    # --hints wins (#9)
+    ("Duplicant, Sporechid", {"title": "Seed Duplication"}, "Duplicant, Sporechid"),
+    # else the video's title carries its own words
+    (None, {"title": "Seed Duplication - Infinite Decor Plants"}, "Seed Duplication - Infinite Decor Plants"),
+    # a local file's "title" is its file name: no prompt
+    (None, {"title": "audio.webm", "source": "local"}, None),
+    (None, {}, None),
+])
+def test_whisper_prompt(hints, meta, prompt):
+    assert whisper_prompt(hints, meta) == prompt
 
 
 def said(*texts):

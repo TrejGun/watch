@@ -20,11 +20,22 @@ EMB_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-reco
            "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx")
 
 
-def transcribe(wav, model, lang, words=False):
+def whisper_prompt(hints, meta):
+    """Words whisper should expect (#9): --hints, else the video's title; a local file's name says nothing."""
+    if hints:
+        return hints
+    if meta.get("source") == "local":
+        return None
+    return meta.get("title") or None
+
+
+def transcribe(wav, model, lang, words=False, prompt=None):
     from faster_whisper import WhisperModel
-    log(f"transcribing (whisper {model}, local, first run downloads the model)")
+    log(f"transcribing (whisper {model}, local, first run downloads the model)"
+        + (f"; hints: {prompt[:80]!r}" if prompt else ""))
     m = WhisperModel(model, compute_type="int8")
-    segs, info = m.transcribe(str(wav), language=lang, vad_filter=True, word_timestamps=words)
+    segs, info = m.transcribe(str(wav), language=lang, vad_filter=True, word_timestamps=words,
+                              initial_prompt=prompt)
     rows = []
     for s in segs:
         r = {"start": round(s.start, 1), "end": round(s.end, 1), "text": s.text.strip()}

@@ -30,7 +30,8 @@ uv run --quiet --script "<skill dir>/scripts/watch.py" "<url or path>"
 - No speech at all (music, a silent build) gives an empty `transcript.md`, `has_speech: false` and "(no speech detected)"; then the video shows its content on screen, and `--shots` is the way to read it.
 - `--no-transcript` on a URL reads only the metadata: nothing is downloaded.
 - Only without subtitles (or with `--whisper`, or for a local file) the audio alone is downloaded and transcribed locally by faster-whisper (`--model small|medium`, `medium` for noisy or non-English speech; the first run downloads ~460 MB).
-- `--lang ru` picks the subtitle and speech language when the platform does not say it.
+- `--lang ru` picks the subtitle and speech language when the platform does not say it; `--lang ru,en` is a priority list for subtitles (whisper takes the first). `--subs manual|auto` reads only that kind of track; `manifest.json` says which track was read (`subtitles.track`, `subtitles.automatic`).
+- Whisper is given the video's title as the words to expect; `--hints "Duplicant, Sporechid, Mealwood"` gives it the names and game terms it would mishear instead.
 - Output dir: `~/.claude/watch-runs/<timestamp>-<slug>/` with `manifest.json` (`transcript_from`: subtitles or whisper), `transcript.md`, `segments.json`. stdout prints the metadata and the transcript (a transcript over 400 lines is only named: Read it in chunks).
 - Download order for media: yt-dlp, then Apify (TikTok, Instagram; paid) only if `APIFY_TOKEN` or `~/.config/watch/apify_token` is set. Never set or print a token.
 

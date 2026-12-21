@@ -20,7 +20,7 @@ from pathlib import Path
 
 from watch_core.media import extract_wav, fetch, frames, probe, shots
 from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
-from watch_core.speech import diarize, is_no_speech, label, transcribe
+from watch_core.speech import diarize, is_no_speech, label, transcribe, whisper_prompt
 from watch_core.subs import SUBS_KINDS, ytdlp_subs
 from watch_core.util import RUNS, log, meta_of, slugify, ytdlp_info
 
@@ -35,6 +35,7 @@ def parse_args(argv=None):
     ap.add_argument("--model", default="small")
     ap.add_argument("--lang", default=None, help="language, or a priority list for subtitles (ru,en); whisper takes the first")
     ap.add_argument("--subs", choices=SUBS_KINDS, default="any", help="which subtitle tracks may be read")
+    ap.add_argument("--hints", default=None, help="names and terms whisper should expect; default: the video's title")
     ap.add_argument("--whisper", action="store_true", help="ignore the platform's subtitles, transcribe locally")
     ap.add_argument("--no-transcript", action="store_true")
     ap.add_argument("--call", action="store_true", help="call recording: speaker labels, audio-only OK")
@@ -120,7 +121,7 @@ def run(a):
     wav = None if subs or a.no_transcript else extract_wav(video, out)
     if wav:
         t0 = time.time()
-        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call)
+        lang, tr = transcribe(wav, a.model, whisper_lang(a.lang), words=a.call, prompt=whisper_prompt(a.hints, meta))
         timing["transcribe_s"] = round(time.time() - t0)
         if tr and is_no_speech(tr, dur):
             log(f"no speech: whisper heard only {' '.join(r['text'] for r in tr)[:80]!r} in {dur / 60:.1f} min")
