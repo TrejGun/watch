@@ -1,0 +1,41 @@
+from watch_core.speech import label, overlap_speaker, who
+
+TURNS = [(0.0, 5.0, 7), (5.0, 10.0, 3), (12.0, 15.0, 7)]
+
+
+def test_overlap_speaker():
+    assert overlap_speaker(4.0, 6.5, TURNS) == 3
+    assert overlap_speaker(10.5, 11.5, TURNS) is None
+
+
+def test_who_word_in_a_gap_goes_to_nearest_turn():
+    assert who(10.5, 11.0, TURNS) == 3
+    assert who(11.5, 11.9, TURNS) == 7
+    assert who(1.0, 2.0, []) is None
+
+
+def test_label_segments_renames_by_first_appearance():
+    rows = [{"start": 0.5, "end": 4.0, "text": "a"},
+            {"start": 6.0, "end": 9.0, "text": "b"},
+            {"start": 12.5, "end": 14.0, "text": "c"},
+            {"start": 20.0, "end": 21.0, "text": "nobody"}]
+    assert label(rows, TURNS) == 2
+    assert [r.get("speaker") for r in rows] == ["S1", "S2", "S1", None]
+
+
+def test_label_words_splits_into_turns():
+    words = [(0.0, 0.5, " Hello"), (0.6, 1.0, " there."), (5.2, 6.0, " Hi"), (6.1, 7.0, " back.")]
+    rows = [{"start": 0.0, "end": 7.0, "text": "Hello there. Hi back.", "words": words}]
+    turns = [(0.0, 5.0, 1), (5.0, 10.0, 2)]
+    assert label(rows, turns) == 2
+    assert [(r["speaker"], r["text"]) for r in rows] == [("S1", "Hello there."), ("S2", "Hi back.")]
+
+
+def test_label_words_short_blip_goes_to_previous_speaker():
+    words = [(0.0, 1.0, " one"), (1.1, 2.0, " two"), (2.1, 2.4, " uh"), (2.5, 3.5, " three")]
+    rows = [{"start": 0.0, "end": 3.5, "text": "", "words": words}]
+    turns = [(0.0, 2.05, "A"), (2.05, 2.45, "B"), (2.45, 4.0, "A")]
+    label(rows, turns)
+    assert len(rows) == 1
+    assert rows[0]["speaker"] == "S1"
+    assert rows[0]["text"] == "one two uh three"
