@@ -8,9 +8,15 @@ NO_SPEECH_WPM = 5
 SILENCE_WORDS = {"", "you", "thank you", "thanks for watching", "music", "applause"}
 
 
-def is_no_speech(rows, dur):
-    """True when a whisper result is only its silence hallucinations, or far too sparse for speech."""
-    if all(re.sub(r"[^\w\s]", "", r["text"]).strip().lower() in SILENCE_WORDS for r in rows):
+def _plain(s):
+    return " ".join(re.sub(r"[^\w\s]", " ", s).lower().split())
+
+
+def is_no_speech(rows, dur, prompt=None):
+    """True when a whisper result is only its silence hallucinations or its prompt written back (on music
+    whisper repeats the title it was given), or far too sparse for speech."""
+    echo = _plain(prompt or "")
+    if all(_plain(r["text"]) in SILENCE_WORDS or (echo and _plain(r["text"]) in echo) for r in rows):
         return True
     return dur > 0 and words_per_minute(rows, dur) < NO_SPEECH_WPM
 

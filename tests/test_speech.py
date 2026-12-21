@@ -72,3 +72,17 @@ def test_label_words_short_blip_goes_to_previous_speaker():
     assert len(rows) == 1
     assert rows[0]["speaker"] == "S1"
     assert rows[0]["text"] == "one two uh three"
+
+
+TITLE = "How to Use Transit Tubes Without Power in Oxygen Not Included"
+
+
+@pytest.mark.parametrize("rows, silent", [
+    # 9jGxn1jZQxk, music only: whisper given the title as its prompt wrote the title back, 11 words in 41 s
+    (said(TITLE), True),
+    (said(TITLE + ".", "you"), True),
+    (said("transit tubes without power"), True),       # a piece of the prompt
+    (said(TITLE, "Today we build a transit tube network with no power at all"), False),
+])
+def test_echo_of_the_prompt_is_no_speech(rows, silent):
+    assert is_no_speech(rows, 41.3, prompt=TITLE) is silent
