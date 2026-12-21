@@ -37,8 +37,22 @@ def fmt_ts(x, long):
     return f"{h}:{m:02d}:{sec:02d}" if long else f"{m:02d}:{sec:02d}"
 
 
+def words_per_minute(rows, dur):
+    """Words of all rows per minute of media; 0 when the duration is unknown."""
+    if dur <= 0:
+        return 0.0
+    return sum(len(r["text"].split()) for r in rows) / (dur / 60)
+
+
 def meta_of(info):
     return {k: info.get(k) for k in META_KEYS}
+
+
+def ytdlp_info(url):
+    """yt-dlp's metadata of a URL; nothing is downloaded."""
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"skip_download": True, **QUIET}) as ydl:
+        return ydl.extract_info(url, download=False)
 
 
 def http(url, token=None, data=None, timeout=300):

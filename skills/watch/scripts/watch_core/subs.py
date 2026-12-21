@@ -2,9 +2,19 @@
 import html
 import re
 
-from .util import QUIET, log, meta_of
+from .util import QUIET, log, meta_of, words_per_minute, ytdlp_info
 
 ROW_CHARS = 160  # our own choice: about one spoken sentence a row
+# automatic captions under this many words a minute are garble or music, not speech (#12): measured on 69 videos,
+# speech ran 145+ words a minute, a wrong-language track and music 3-42
+AUTO_MIN_WPM = 60
+
+
+def captions_usable(rows, automatic, dur):
+    """Manual subtitles are the author's and always kept; automatic captions only when dense enough for speech."""
+    if not rows:
+        return False
+    return not automatic or dur <= 0 or words_per_minute(rows, dur) >= AUTO_MIN_WPM
 
 
 def pick_subs(info, lang):
@@ -66,8 +76,7 @@ def parse_vtt(text):
 def ytdlp_subs(url, out, lang):
     """-> (meta, (lang, rows) or None). Reads the platform's subtitles without downloading the video."""
     import yt_dlp
-    with yt_dlp.YoutubeDL({"skip_download": True, **QUIET}) as ydl:
-        info = ydl.extract_info(url, download=False)
+    info = ytdlp_info(url)
     picked = pick_subs(info, lang)
     if not picked:
         return meta_of(info), None
@@ -80,5 +89,11 @@ def ytdlp_subs(url, out, lang):
     if not files:
         return meta_of(info), None
     rows = parse_vtt(files[0].read_text(encoding="utf-8"))
-    log(f"subtitles: {key} ({'automatic' if automatic else 'manual'}), {len(rows)} lines, no whisper needed")
-    return meta_of(info), (key.removesuffix("-orig"), rows) if rows else None
+    kind = "automatic" if automatic else "manual"
+    if not captions_usable(rows, automatic, float(info.get("duration") or 0)):
+        wpm = words_per_minute(rows, float(info.get("duration") or 0))
+        log(f"subtitles: {key} ({kind}), {len(rows)} lines, {wpm:.0f} words a minute: too few for speech, "
+            f"ignored; whisper instead")
+        return meta_of(info), None
+    log(f"subtitles: {key} ({kind}), {len(rows)} lines, no whisper needed")
+    return meta_of(info), (key.removesuffix("-orig"), rows)

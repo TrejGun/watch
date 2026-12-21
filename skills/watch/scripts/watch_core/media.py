@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 from .util import MODELS, QUIET, ff, ffmpeg_exe, http, log, meta_of, seconds
@@ -14,6 +15,10 @@ APIFY_ACTORS = {
                               {"directUrls": [url], "resultsType": "posts", "resultsLimit": 1}),
 }
 SHOT_LEAD_S = 1.0  # our own choice: the clip for a shot starts this much before it and lasts twice as long
+# YouTube answers a media download with 403 now and then; the same request passes seconds later (#2)
+TRANSIENT = ("HTTP Error 403", "HTTP Error 410")
+DOWNLOAD_TRIES = 3
+RETRY_PAUSE_S = 10
 
 
 # ---------- download ----------
@@ -46,13 +51,18 @@ def apify_token():
     return None
 
 
+def apify_actor(url):
+    """The APIFY_ACTORS key covering this URL's host, or None."""
+    host = url.lower()
+    return next((name for name in APIFY_ACTORS if name in host), None)
+
+
 def apify_request(url):
     """-> (actor, input) for a URL Apify covers; RuntimeError for any other host."""
-    host = url.lower()
-    for name, make in APIFY_ACTORS.items():
-        if name in host:
-            return make(url)
-    raise RuntimeError("Apify fallback only covers TikTok and Instagram")
+    name = apify_actor(url)
+    if name is None:
+        raise RuntimeError("Apify fallback only covers TikTok and Instagram")
+    return APIFY_ACTORS[name](url)
 
 
 def apify_media_url(item):
@@ -102,13 +112,21 @@ def fetch(src, out, audio_only=False):
         if not dst.exists():
             dst.symlink_to(p.resolve())
         return dst, {"title": p.name, "source": "local"}
-    try:
-        return via_ytdlp(src, out, audio_only)
-    except Exception as e:
-        log(f"yt-dlp: {str(e).splitlines()[0][:200]}")
-        for f in [*out.glob("video.*"), *out.glob("audio.*")]:
-            f.unlink()
-        return via_apify(src, out)
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            return via_ytdlp(src, out, audio_only)
+        except Exception as e:
+            err = e
+            log(f"yt-dlp (try {attempt}/{DOWNLOAD_TRIES}): {str(e).splitlines()[0][:200]}")
+            for f in [*out.glob("video.*"), *out.glob("audio.*")]:
+                f.unlink()
+            if not any(t in str(e) for t in TRANSIENT):
+                break
+            if attempt < DOWNLOAD_TRIES:
+                time.sleep(RETRY_PAUSE_S)
+    if apify_actor(src) is None:
+        raise err
+    return via_apify(src, out)
 
 
 # ---------- probe, frames, shots ----------

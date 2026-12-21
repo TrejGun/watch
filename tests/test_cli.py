@@ -33,3 +33,20 @@ def test_parse_args_shots_need_a_time():
 ])
 def test_wants_subs(flags, local, expected):
     assert watch.wants_subs(watch.parse_args(["src", *flags]), local) is expected
+
+
+@pytest.mark.parametrize("flags, local, subs, expected", [
+    # --no-transcript on a URL reads the metadata only (#13)
+    (["--no-transcript"], False, False, False),
+    # frames still need the video
+    (["--no-transcript", "--frames"], False, False, True),
+    # a local file is only linked, and probed for its duration
+    (["--no-transcript"], True, False, True),
+    # subtitles found: nothing to download
+    ([], False, True, False),
+    # no subtitles: the audio for whisper
+    ([], False, False, True),
+    (["--call"], False, False, True),
+])
+def test_media_needed(flags, local, subs, expected):
+    assert watch.media_needed(watch.parse_args(["src", *flags]), local, subs) is expected

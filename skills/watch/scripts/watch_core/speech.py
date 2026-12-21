@@ -1,5 +1,18 @@
 """Speech: local whisper transcript, and offline diarization (who speaks when; no token)."""
-from .util import MODELS, http, log
+import re
+
+from .util import MODELS, http, log, words_per_minute
+
+# whisper on music or silence returns a word or two, most often "you" (#14); speech runs 100+ words a minute
+NO_SPEECH_WPM = 5
+SILENCE_WORDS = {"", "you", "thank you", "thanks for watching", "music", "applause"}
+
+
+def is_no_speech(rows, dur):
+    """True when a whisper result is only its silence hallucinations, or far too sparse for speech."""
+    if all(re.sub(r"[^\w\s]", "", r["text"]).strip().lower() in SILENCE_WORDS for r in rows):
+        return True
+    return dur > 0 and words_per_minute(rows, dur) < NO_SPEECH_WPM
 
 SEG_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/"
            "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2")

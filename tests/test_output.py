@@ -1,4 +1,10 @@
-from watch_core.output import parse_transcript_md, render_lines, speaker_share
+from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
+
+
+def test_transcript_text_is_empty_without_speech():
+    # a one-newline file passed `test -s` as a transcript (#14)
+    assert transcript_text([]) == ""
+    assert transcript_text(["[00:01] hi", "[00:02] there"]) == "[00:01] hi\n[00:02] there\n"
 
 ROWS = [{"start": 5.0, "end": 9.0, "text": "hello", "speaker": "S1"},
         {"start": 65.0, "end": 70.0, "text": "world"}]

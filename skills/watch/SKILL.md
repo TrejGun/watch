@@ -26,6 +26,9 @@ uv run --quiet --script "<skill dir>/scripts/watch.py" "<url or path>"
 `<skill dir>` is the folder this SKILL.md lives in (user level: `~/.claude/skills/watch`). Run anything over ~5 min in the background, its output into a log.
 
 - Text comes from the platform's own subtitles when it has them: manual subtitles first, then the auto captions in the video's original language. Nothing is downloaded but the subtitle file: seconds, no model.
+- Automatic captions too sparse for speech (a wrong-language track, music) are ignored, and whisper runs instead; the log says so. Manual subtitles are always taken.
+- No speech at all (music, a silent build) gives an empty `transcript.md`, `has_speech: false` and "(no speech detected)"; then the video shows its content on screen, and `--shots` is the way to read it.
+- `--no-transcript` on a URL reads only the metadata: nothing is downloaded.
 - Only without subtitles (or with `--whisper`, or for a local file) the audio alone is downloaded and transcribed locally by faster-whisper (`--model small|medium`, `medium` for noisy or non-English speech; the first run downloads ~460 MB).
 - `--lang ru` picks the subtitle and speech language when the platform does not say it.
 - Output dir: `~/.claude/watch-runs/<timestamp>-<slug>/` with `manifest.json` (`transcript_from`: subtitles or whisper), `transcript.md`, `segments.json`. stdout prints the metadata and the transcript (a transcript over 400 lines is only named: Read it in chunks).

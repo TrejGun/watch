@@ -19,10 +19,10 @@ import time
 from pathlib import Path
 
 from watch_core.media import extract_wav, fetch, frames, probe, shots
-from watch_core.output import parse_transcript_md, render_lines, speaker_share
-from watch_core.speech import diarize, label, transcribe
+from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
+from watch_core.speech import diarize, is_no_speech, label, transcribe
 from watch_core.subs import ytdlp_subs
-from watch_core.util import RUNS, log, slugify
+from watch_core.util import RUNS, log, meta_of, slugify, ytdlp_info
 
 
 def parse_args(argv=None):
@@ -56,6 +56,13 @@ def wants_subs(a, local):
     return not local and not (a.call or a.frames or a.whisper or a.no_transcript)
 
 
+def media_needed(a, local, subs):
+    """Media is fetched only to transcribe it or to take frames; a URL with --no-transcript needs its metadata only."""
+    if subs:
+        return False
+    return local or a.frames or not a.no_transcript
+
+
 def rediarize(out, speakers, threshold):
     man = json.loads((out / "manifest.json").read_text())
     seg_file = out / "segments.json"
@@ -74,7 +81,7 @@ def rediarize(out, speakers, threshold):
     n = label(tr, diarize(wav, speakers, threshold))
     wav.unlink(missing_ok=True)
     lines = render_lines(tr, man["duration_s"])
-    (out / "transcript.md").write_text("\n".join(lines) + "\n")
+    (out / "transcript.md").write_text(transcript_text(lines))
     seg_file.write_text(json.dumps(tr, ensure_ascii=False))
     man.update(speakers_found=n, speaker_share=speaker_share(tr))
     man.setdefault("timing", {})["diarize_s"] = round(time.time() - t0)
@@ -87,16 +94,21 @@ def run(a):
     out = Path(a.out) if a.out else RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{slugify(a.source)}"
     out.mkdir(parents=True, exist_ok=True)
     timing, lang, tr, n_spk, subs, meta, video = {}, None, [], 0, None, {}, None
-    if wants_subs(a, Path(a.source).expanduser().exists()):
+    local = Path(a.source).expanduser().exists()
+    if wants_subs(a, local):
         meta, subs = ytdlp_subs(a.source, out, a.lang)
     if subs:
         lang, tr = subs
         dur, has_video = float(meta.get("duration") or (tr[-1]["end"] if tr else 0)), False
-    else:
+    elif media_needed(a, local, subs):
         video, fetched = fetch(a.source, out, audio_only=not a.frames)
         meta = meta or fetched
         dur, has_video = probe(video)
         log(f"media ok: {dur / 60:.1f} min, video={'yes' if has_video else 'no (audio only)'}")
+    else:
+        meta = meta_of(ytdlp_info(a.source))
+        dur, has_video = float(meta.get("duration") or 0), False
+        log("metadata only (--no-transcript): nothing downloaded")
     step, fr, sheets = frames(video, out, dur, a.max_frames) if a.frames and has_video else (0, [], [])
 
     wav = None if subs or a.no_transcript else extract_wav(video, out)
@@ -104,6 +116,9 @@ def run(a):
         t0 = time.time()
         lang, tr = transcribe(wav, a.model, a.lang, words=a.call)
         timing["transcribe_s"] = round(time.time() - t0)
+        if tr and is_no_speech(tr, dur):
+            log(f"no speech: whisper heard only {' '.join(r['text'] for r in tr)[:80]!r} in {dur / 60:.1f} min")
+            tr = []
         if a.call and not a.no_diarize and tr:
             t0 = time.time()
             try:
@@ -114,7 +129,7 @@ def run(a):
         wav.unlink(missing_ok=True)
 
     lines = render_lines(tr, dur)
-    (out / "transcript.md").write_text("\n".join(lines) + "\n")
+    (out / "transcript.md").write_text(transcript_text(lines))
     (out / "segments.json").write_text(json.dumps(tr, ensure_ascii=False))
     if a.call and tr and "words" in tr[0]:
         (out / "words.json").write_text(json.dumps([w for r in tr for w in r["words"]], ensure_ascii=False))

@@ -13,6 +13,11 @@ def render_lines(rows, dur):
             for r in rows]
 
 
+def transcript_text(lines):
+    """transcript.md's content: empty when there is no speech, so the file's size says whether there is text."""
+    return "\n".join(lines) + "\n" if lines else ""
+
+
 def parse_transcript_md(text, duration):
     """transcript.md -> rows without speakers; each row ends where the next starts, the last at duration.
     For runs made before segments.json existed."""
