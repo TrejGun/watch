@@ -16,6 +16,12 @@ def test_parse_args_subs_kind_and_whisper_language():
     assert watch.parse_args(["src"]).subs == "any"
 
 
+def test_parse_args_comments():
+    assert watch.parse_args(["src"]).comments == 0
+    assert watch.parse_args(["src", "--comments"]).comments == 100
+    assert watch.parse_args(["src", "--comments", "20"]).comments == 20
+
+
 def test_parse_args_rejects_unknown_subs_kind():
     with pytest.raises(SystemExit):
         watch.parse_args(["src", "--subs", "both"])

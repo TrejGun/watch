@@ -21,6 +21,7 @@ from pathlib import Path
 from watch_core.media import extract_wav, fetch, frames, probe, shots
 from watch_core.output import parse_transcript_md, render_lines, speaker_share, transcript_text
 from watch_core.speech import diarize, is_no_speech, label, transcribe, whisper_prompt
+from watch_core.comments import render_comments, ytdlp_comments
 from watch_core.subs import SUBS_KINDS, ytdlp_subs
 from watch_core.util import RUNS, log, meta_of, slugify, ytdlp_info
 
@@ -36,6 +37,8 @@ def parse_args(argv=None):
     ap.add_argument("--lang", default=None, help="language, or a priority list for subtitles (ru,en); whisper takes the first")
     ap.add_argument("--subs", choices=SUBS_KINDS, default="any", help="which subtitle tracks may be read")
     ap.add_argument("--hints", default=None, help="names and terms whisper should expect; default: the video's title")
+    ap.add_argument("--comments", type=int, nargs="?", const=100, default=0, metavar="N",
+                    help="also read the top N comments (default 100) into comments.md")
     ap.add_argument("--whisper", action="store_true", help="ignore the platform's subtitles, transcribe locally")
     ap.add_argument("--no-transcript", action="store_true")
     ap.add_argument("--call", action="store_true", help="call recording: speaker labels, audio-only OK")
@@ -135,6 +138,16 @@ def run(a):
             timing["diarize_s"] = round(time.time() - t0)
         wav.unlink(missing_ok=True)
 
+    n_comments = None
+    if a.comments and not local:
+        try:
+            rows = ytdlp_comments(a.source, a.comments)
+            (out / "comments.json").write_text(json.dumps(rows, ensure_ascii=False))
+            (out / "comments.md").write_text(render_comments(rows))
+            n_comments = len(rows)
+        except Exception as e:
+            log(f"comments could not be read: {str(e).splitlines()[0][:160]}")
+
     lines = render_lines(tr, dur)
     (out / "transcript.md").write_text(transcript_text(lines))
     (out / "segments.json").write_text(json.dumps(tr, ensure_ascii=False))
@@ -148,6 +161,7 @@ def run(a):
                 "transcript": str(out / "transcript.md"), "has_speech": bool(tr),
                 "mode": "call" if a.call else "video", "has_video": has_video, "speakers_found": n_spk,
                 "timing": timing, "whisper_model": a.model,
+                "comments": str(out / "comments.md") if n_comments is not None else None, "comments_count": n_comments,
                 "sheets": sheets, "frames": fr}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
 
